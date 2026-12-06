@@ -64,6 +64,9 @@ jobs:
       - name: Build Horizon (client, horizon-ctl, horizon-prepare, horizon-server and the mod tool)
         working-directory: horizon-src
         shell: bash
+        env:
+          # Link the C runtime statically so the game runs without the Visual C++ redistributable.
+          RUSTFLAGS: -C target-feature=+crt-static
         run: |
           set -euo pipefail
           cargo build --release --locked --features horizon-client/mods \
@@ -71,6 +74,15 @@ jobs:
             -p horizon-prepare --bin horizon-prepare \
             -p horizon-server --bin horizon-server \
             -p cargo-horizon-mod --bin cargo-horizon-mod
+
+      - name: Only system libraries
+        working-directory: horizon-src
+        shell: bash
+        run: |
+          set -euo pipefail
+          for binary in horizon-client horizon-ctl horizon-prepare horizon-server; do
+            python tools/check_imports.py "target/release/$binary.exe"
+          done
 
       - name: Every program starts
         working-directory: horizon-src
@@ -96,37 +108,27 @@ jobs:
           name="orbital-laser-windows-x86_64"
           out="dist/$name"
           rm -rf "$out"
-          mkdir -p "$out"
+          mkdir -p "$out/game/horizon-mods"
 
           (cd horizon-src && cargo run --locked -p xtask -- \
             package target/release/horizon-client.exe "../$out/horizon")
-          cp -R dist/orbital "$out/orbital"
+          cp -R dist/orbital "$out/game/horizon-mods/orbital"
+          printf 'mod.orbital:true\n' > "$out/game/horizon-mods.txt"
           cp orbital-setup.py install.py "$out/"
+          cp tools/windows/play.bat tools/windows/prepare.bat tools/windows/README-WINDOWS.txt "$out/"
 
-          mkdir -p "$out/horizon"
-          cp tools/windows/play.bat tools/windows/prepare.bat "$out/"
-          cp tools/windows/README-WINDOWS.txt "$out/"
-
-          cat > "$out/README-WINDOWS-root.txt" <<TXT
-          Orbital Laser for Windows
-          =========================
-
-          This zip holds:
-            horizon/           the Orbital Laser build of Horizon
-            orbital/           the mod, built from source
-            orbital-setup.py   prepares the game, installs the mod and starts it
-            play.bat           starts all of that beside itself
-            prepare.bat        makes the game's resources from your own Minecraft
-
-          You need your own Minecraft Java Edition 26.3, played once from the official launcher,
-          Java 25 (a JDK) and the 26.3 server.jar.
-
-          Double-click prepare.bat first, then play.bat.
-          TXT
+          test -f "$out/horizon/horizon-client.exe"
+          test -f "$out/horizon/horizon-ctl.exe"
+          test -f "$out/horizon/horizon-prepare.exe"
+          test -f "$out/horizon/research-lock.json"
+          test -f "$out/game/horizon-mods/orbital/horizon-mod.toml"
+          test -f "$out/game/horizon-mods/orbital/mod.wasm"
+          grep -qx 'mod.orbital:true' "$out/game/horizon-mods.txt"
 
           cd dist
-          powershell -NoProfile -Command "Compress-Archive -Path '$name' -DestinationPath '$name.zip' -Force"
-          sha256sum "$name.zip" > "$name.zip.sha256" 2>/dev/null || (cd .. && python -c "import hashlib;print(hashlib.sha256(open('dist/$name.zip','rb').read()).hexdigest()+'  dist/$name.zip')" > "dist/$name.zip.sha256")
+          rm -f "$name.zip" "$name.zip.sha256"
+          7z a -tzip "$name.zip" "$name" > /dev/null
+          sha256sum "$name.zip" > "$name.zip.sha256" 2>/dev/null || python -c "import hashlib;print(hashlib.sha256(open('$name.zip','rb').read()).hexdigest()+'  $name.zip')" > "$name.zip.sha256"
           ls -lh "$name.zip"
 
       - name: Upload the build

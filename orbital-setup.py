@@ -191,8 +191,13 @@ def unpack(archive, dest):
 
 def get_build():
     named = args.build or os.environ.get("HORIZON_ORBITAL")
-    cands = [Path(named).expanduser()] if named else \
-        [HOME / "horizon-orbital", HOME / "horizon-src/target/release", HOME / "horizon-src/target/fast"]
+    if named:
+        cands = [Path(named).expanduser()]
+    else:
+        cands = []
+        if (HERE / "horizon" / f"horizon-client{EXE}").is_file():
+            cands.append(HERE / "horizon")
+        cands += [HOME / "horizon-orbital", HOME / "horizon-src/target/release", HOME / "horizon-src/target/fast"]
     states = [(d, build_state(d)) for d in cands]
     for d, state in states:
         if state == "ok":
@@ -275,7 +280,8 @@ def get_build():
 def horizon_folders(build):
     """Other Horizons on this computer, the newest first: an earlier Orbital Laser build, the Horizon launcher's
     versions, upstream's archive unpacked in Downloads."""
-    found = [HOME / "horizon-orbital", HOME / "Downloads/horizon-linux-x86_64"]
+    found = [HOME / "horizon-orbital",
+             HOME / ("Downloads/horizon-windows-x64" if WIN else "Downloads/horizon-linux-x86_64")]
     versions = data_home() / "horizon-launcher/versions"
     if versions.is_dir():
         found += sorted((d for d in versions.iterdir() if d.is_dir()), key=lambda d: d.stat().st_mtime, reverse=True)
@@ -352,7 +358,7 @@ def accept_version_file(lock, lock_path, version_file, manifest, version):
     if not backup.exists():
         shutil.copy2(lock_path, backup)
     pinned.setdefault("accepted_manifest_sha1", []).append(sha)
-    lock_path.write_text(json.dumps(lock, indent=2) + "\n")
+    lock_path.write_text(json.dumps(lock, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
 def prepare_root(build):
@@ -394,11 +400,11 @@ def get_resources(build):
     pointer = build / "orbital-resources.txt"          # play.sh reads it: resources that aren't in <build>/.local
 
     def note(d):
-        """Tell play.sh where the resources are, unless they are where it looks by itself."""
+        """Tell play.sh / play.bat where the resources are, unless they are where it looks by itself."""
         if d == build / f".local/horizon-client/{version}":
             pointer.unlink(missing_ok=True)
-        elif not pointer.is_file() or pointer.read_text().strip() != str(d):
-            pointer.write_text(f"{d}\n")
+        elif not pointer.is_file() or pointer.read_text(encoding="utf-8").strip() != str(d):
+            pointer.write_text(f"{d}\n", encoding="utf-8", newline="\n")
 
     named = args.resources or os.environ.get("HORIZON_RESOURCES")
     if named:
@@ -413,7 +419,7 @@ def get_resources(build):
             note(own)
         get_sounds(build, root, own, version, lock)
         return own
-    elsewhere = [Path(pointer.read_text().strip())] if pointer.is_file() else []
+    elsewhere = [Path(pointer.read_text(encoding="utf-8").strip())] if pointer.is_file() else []
     elsewhere += [d / f".local/horizon-client/{version}" for d in horizon_folders(build)]
     for d in elsewhere:
         if resources_ok(d, version):
@@ -499,10 +505,12 @@ def get_sounds(build, root, own, version, lock, minecraft=None):
 # ---------------------------------------------------------------------------------------------- 3. the mod
 
 def game_home():
-    """Horizon's game folder: the one named, else the usual one for the system (made by the game or by this)."""
+    """Horizon's game folder: the one named, else game/ beside a bundled Windows build, else the usual one for the system."""
     named = args.home or os.environ.get("HORIZON_HOME")
     if named:
         return Path(named).expanduser()
+    if WIN and (HERE / "horizon").is_dir() and (HERE / "game").is_dir():
+        return HERE / "game"
     cands = [data_home() / "horizon"]
     if WIN:
         cands.append(Path(os.environ.get("LOCALAPPDATA", HOME / "AppData/Local")) / "horizon")
@@ -537,10 +545,11 @@ def game_running(home):
 
 
 def get_mod(home):
-    src = next((c for c in (HERE / "orbital", HERE / "dist/orbital") if (c / "mod.wasm").is_file()), None)
+    src = next((c for c in (HERE / "orbital", HERE / "game/horizon-mods/orbital", HERE / "dist/orbital")
+                if (c / "mod.wasm").is_file()), None)
     dest = home / "horizon-mods/orbital"
     mods_txt = home / "horizon-mods.txt"
-    on = mods_txt.is_file() and "mod.orbital:true" in mods_txt.read_text(errors="replace").split()
+    on = mods_txt.is_file() and "mod.orbital:true" in mods_txt.read_text(encoding="utf-8", errors="replace").split()
     have = (dest / "mod.wasm").is_file()
     if have and on and (src is None or (files_of(src) == files_of(dest) and
                                         (src / "mod.wasm").read_bytes() == (dest / "mod.wasm").read_bytes())):
@@ -605,9 +614,10 @@ def main():
         step(2, "Resources: looked at once the game build is there.")
     home = game_home()
     installed = get_mod(home)
+    launcher = "play.bat" if WIN and (HERE / "play.bat").is_file() else "./play.sh"
     if args.check:
         ready = bool(build and resources and installed)
-        step(4, "Play: everything is ready. ./play.sh starts the game." if ready else
+        step(4, f"Play: everything is ready. {launcher} starts the game." if ready else
              "Play: not ready yet. Run this without --check to set up what is missing.")
         sys.exit(0 if ready else 1)
     if args.desktop:
@@ -615,14 +625,19 @@ def main():
     how = ["In the game:  /orbital give  for the Designator. Hold it and press R to pick a laser, then hold right-click",
            "on a target to fire. Strikes wreck the land for good:  /orbital terrain off  first for light and sound only."]
     if args.no_play:
-        step(4, "Play: ready. Start the game with ./play.sh, from this folder, every time.")
+        step(4, f"Play: ready. Start the game with {launcher}, from this folder, every time.")
         say(*how)
         return
-    step(4, f"Play: starting Horizon on the creative world {args.world}. Next time: ./play.sh")
+    step(4, f"Play: starting Horizon on the creative world {args.world}. Next time: {launcher}")
     say(*how)
     cmd = [str(build / f"horizon-ctl{EXE}"), "launch", "--world", args.world, "--creative", "--wait",
            "--game", str(build / f"horizon-client{EXE}"), "--resources", str(resources)]
-    os.chdir(home)                  # the game keeps saves, options and mods in the folder it starts in
+    home.mkdir(parents=True, exist_ok=True)
+    resolved_home = home.resolve()
+    os.chdir(resolved_home)         # the game keeps saves, options and mods in the folder it starts in
+    # horizon-ctl sets the child cwd from HORIZON_HOME (else %APPDATA%\horizon / ~/.local/share/horizon) when
+    # prepared resources sit in <build>/.local, so export it explicitly so --home and bundled game/ work.
+    os.environ["HORIZON_HOME"] = str(resolved_home)
     # the build would tell Horizon's own server once a minute that someone is playing: not from here
     os.environ.setdefault("HORIZON_TELEMETRY_URL", "off")
     sys.stdout.flush()

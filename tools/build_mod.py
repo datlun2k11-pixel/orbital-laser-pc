@@ -54,6 +54,6 @@ if args.install:
     if old.exists():
         shutil.rmtree(old)
     lst = home / "horizon-mods.txt"
-    lines = [l for l in (lst.read_text().splitlines() if lst.exists() else []) if not l.startswith("mod.orbital:")]
-    lst.write_text("\n".join(lines + ["mod.orbital:true"]) + "\n")
+    lines = [l for l in (lst.read_text(encoding="utf-8").splitlines() if lst.exists() else []) if not l.startswith("mod.orbital:")]
+    lst.write_text("\n".join(lines + ["mod.orbital:true"]) + "\n", encoding="utf-8", newline="\n")
     print(f"installed to {dest} and turned on in {lst}")

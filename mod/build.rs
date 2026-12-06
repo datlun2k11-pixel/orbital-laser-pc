@@ -18,18 +18,25 @@ fn main() {
     let read = |name: &str| {
         let p = shaders.join(name);
         println!("cargo:rerun-if-changed={}", p.display());
-        std::fs::read_to_string(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+        std::fs::read_to_string(&p)
+            .unwrap_or_else(|e| panic!("{}: {e}", p.display()))
+            .replace("\r\n", "\n")
     };
     let shader = read("strike.wgsl");
     let mut rs = String::new();
     let write = |name: String, text: String| -> String {
+        assert!(
+            text.len() <= 256 << 10,
+            "{name} is {} bytes, over Horizon's 256 KiB post/warp source limit",
+            text.len()
+        );
         let p = out.join(&name);
         std::fs::write(&p, text).unwrap();
         format!("include_str!({:?})", p.display().to_string())
     };
     // 0 the other lasers' (strike.wgsl itself), then the downfall's, the planet killer's, the crystal bloom's, the
     // sinkhole's
-    let mut others = vec![format!("include_str!({:?})", shaders.join("strike.wgsl").display().to_string())];
+    let mut others = vec![write("pass_strike.wgsl".into(), shader.clone())];
     for own in ["downfall", "planetkiller", "crystalbloom", "sinkhole"] {
         others.push(write(format!("pass_{own}.wgsl"), passbuild::own_pass(&shader, &read(&format!("{own}.wgsl")))));
     }

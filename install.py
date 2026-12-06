@@ -60,7 +60,7 @@ def find_home():
 
 def set_line(path, key, value):
     """Set `key:value` in one of Horizon's `key:value` settings files, adding the line if it isn't there."""
-    lines = path.read_text().splitlines() if path.is_file() else []
+    lines = path.read_text(encoding="utf-8").splitlines() if path.is_file() else []
     out, done = [], False
     for ln in lines:
         if ln.split(":", 1)[0] == key:
@@ -70,7 +70,7 @@ def set_line(path, key, value):
             out.append(ln)
     if not done:
         out.append(f"{key}:{value}")
-    path.write_text("\n".join(out) + "\n")
+    path.write_text("\n".join(out) + "\n", encoding="utf-8", newline="\n")
 
 
 def remove(path):
@@ -86,7 +86,7 @@ def remove(path):
 def resource_packs(home):
     opt = home / "options.txt"
     if opt.is_file():
-        for ln in opt.read_text().splitlines():
+        for ln in opt.read_text(encoding="utf-8").splitlines():
             if ln.startswith("resourcePacks:"):
                 try:
                     return json.loads(ln.split(":", 1)[1])
@@ -100,7 +100,7 @@ def undo_legacy(home):
     for _, sub, installed in LEGACY:
         remove(home / sub / installed)
     gfx = home / "horizon-graphics.txt"
-    if gfx.is_file() and "shaderPack:orbital-laser-shader" in gfx.read_text():
+    if gfx.is_file() and "shaderPack:orbital-laser-shader" in gfx.read_text(encoding="utf-8"):
         set_line(gfx, "shaderPack", "")
     packs = resource_packs(home)
     if "file/orbital-sounds" in packs:
@@ -108,7 +108,7 @@ def undo_legacy(home):
 
 
 def mod_folder():
-    for cand in (HERE / "orbital", HERE / "dist" / "orbital"):
+    for cand in (HERE / "orbital", HERE / "game" / "horizon-mods" / "orbital", HERE / "dist" / "orbital"):
         if (cand / "mod.wasm").is_file():
             return cand
     if (HERE / "tools" / "build_mod.py").is_file():
@@ -126,7 +126,8 @@ if args.uninstall:
     undo_legacy(home)
     mods = home / "horizon-mods.txt"
     if mods.is_file():
-        mods.write_text("".join(l + "\n" for l in mods.read_text().splitlines() if not l.startswith("mod.orbital:")))
+        mods.write_text("".join(l + "\n" for l in mods.read_text(encoding="utf-8").splitlines()
+                                if not l.startswith("mod.orbital:")), encoding="utf-8", newline="\n")
     sys.exit(0)
 
 if args.legacy:
@@ -152,17 +153,21 @@ if args.legacy:
 
 src = mod_folder()
 dest = home / "horizon-mods" / "orbital"
-remove(dest)
-dest.parent.mkdir(parents=True, exist_ok=True)
-shutil.copytree(src, dest)
-print(f"copied  {src}  ->  {dest}")
+if src.resolve() != dest.resolve():
+    remove(dest)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copytree(src, dest)
+    print(f"copied  {src}  ->  {dest}")
+else:
+    print(f"already in place: {dest}")
 undo_legacy(home)              # the mod draws and sounds by itself: the 0.1 packs would only get in the way
 set_line(home / "horizon-mods.txt", "mod.orbital", "true")
 print("switched on in horizon-mods.txt")
-print("\nNext: ./play.sh            (in a terminal, from this folder: starts the Orbital Laser build of Horizon on a\n"
-      "                           creative test world, and sets up the build and its resources if they are missing)\n"
+launcher = "play.bat" if sys.platform == "win32" and (HERE / "play.bat").is_file() else "./play.sh"
+print(f"\nNext: {launcher:18s}   (from this folder: starts the Orbital Laser build of Horizon on a\n"
+      "                           creative test world)\n"
       "      /orbital give       in the game: the Orbital Laser Designator (R with it in hand: the wheel)\n"
-      "\nAlways start the game with ./play.sh. Stock Horizon (its launcher, or its own horizon-client) can't run the mod:\n"
+      f"\nAlways start the game with {launcher}. Stock Horizon (its launcher, or its own horizon-client) can't run the mod:\n"
       "its Mods screen would say \"Can't be read: horizon-mod.toml: capability world is for server mods\".\n"
       f"play.sh looks for the build in {Path.home() / 'horizon-orbital'} (or $HORIZON_ORBITAL): "
       "https://github.com/Stink-O/horizon/releases")
